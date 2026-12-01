@@ -1,8 +1,8 @@
 /* ============ 悦音 · 后台管理脚本 ============ */
 (function () {
   "use strict";
-  const APP_VER = "v10";
   const cfg = window.SITE_CONFIG;
+  const APP_VER = cfg.assetsVer || "v13";
   const IS_LOCAL = cfg.isLocal;
   const $ = (s) => document.querySelector(s);
   const preview = $("#preview");
@@ -121,6 +121,7 @@
   async function ghApi(path, method, body, allow404) {
     const res = await fetch(cfg.apiBase + path, {
       method, headers: ghHeaders(),
+      cache: "no-store",
       body: body ? JSON.stringify(body) : undefined
     });
     if (allow404 && res.status === 404) return null;
@@ -215,7 +216,7 @@
     list.querySelectorAll("[data-play]").forEach((b) =>
       b.addEventListener("click", () => togglePreview(b.getAttribute("data-play"))));
     list.querySelectorAll("[data-link]").forEach((b) =>
-      b.addEventListener("click", () => copySongLink(b.getAttribute("data-link"))));
+      b.addEventListener("click", () => copySongLink(b.getAttribute("data-link"), b)));
     list.querySelectorAll("[data-ren]").forEach((b) =>
       b.addEventListener("click", () => renameSong(b.getAttribute("data-ren"))));
     list.querySelectorAll("[data-dl]").forEach((b) =>
@@ -479,7 +480,7 @@
     const sizeStr = fmtSize(song.size);
     const dlName = (title || "music").replace(/[\\/:*?"<>|]/g, "") + "." + (song.file || ".mp3").split(".").pop();
     const durStr = fmtDur(song.dur);
-    const catLabel = song.cat === "customer" ? "客户音乐" : song.cat === "bgm" ? "客户配音二" : song.cat === "bgm1" ? "背景音乐1" : song.cat === "female" ? "女声" : song.cat === "male" ? "男声" : "";
+    const catNameStr = catLabel(song.cat);
     const cdnUrl = "https://cdn.jsdelivr.net/gh/" + cfg.owner + "/" + cfg.repo + "@" + cfg.branch + "/" + (song.file || "");
     const ghUrl = "https://api.github.com/repos/" + cfg.owner + "/" + cfg.repo + "/contents/" + (song.file || "") + "?ref=" + cfg.branch;
 
@@ -546,7 +547,7 @@
       + '.footer{margin-top:24px;color:#5b6472;font-size:12px}\n'
       + '</style>\n</head>\n<body>\n'
       + '<div class="card"><div style="font-size:48px;margin-bottom:18px">🎵</div><h1>' + esc(title) + '</h1>'
-      + '<span class="cat">' + catLabel + '</span>'
+      + '<span class="cat">' + esc(catNameStr) + '</span>'
       + '<p class="meta">' + durStr + ' · ' + sizeStr + '</p>'
       + '<button class="btn-dl" id="dlBtn" onclick="doDL()">⬇ 立即下载配音</button>'
       + '<p class="status" id="st"></p>'
@@ -577,13 +578,16 @@
     if (IS_LOCAL) {
       url = location.origin + location.pathname.replace(/admin\.html.*$/, "index.html") + "?song=" + encodeURIComponent(id);
     } else {
-      if (btn) { btn.disabled = true; const orig = btn.innerHTML; btn.textContent = "生成中…"; }
+      const orig = btn ? btn.innerHTML : "";
+      if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
       try {
         s.code = s.code || (await ensureSongPage(s));
       } catch (e) {
         toast("链接生成失败：" + e.message);
         renderList();
         return;
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = orig; }
       }
       url = cfg.pagesBase + s.code; // 例如 https://账号.github.io/music/126598
     }
@@ -658,6 +662,10 @@
         } else {
           const j = await ghApi(ghPath(s.file) + "?ref=" + cfg.branch, "GET", null, true);
           if (j) await deleteRemoteFile(s.file, j.sha);
+        }
+        if (s.code) {
+          const jp = await ghApi(ghPath(s.code + "/index.html") + "?ref=" + cfg.branch, "GET", null, true);
+          if (jp) await deleteRemoteFile(s.code + "/index.html", jp.sha);
         }
         await updateIndex((d) => { d.songs = (d.songs || []).filter((x) => x.id !== id); });
         purge();
@@ -751,15 +759,21 @@
     if (cfg.patEnc && !IS_LOCAL && pat) {
       try {
         const enc = await encryptPat(a, pat);
-        const j = await ghApi(ghPath("assets/config.js") + "?ref=" + cfg.branch, "GET", null, true);
-        if (!j) { toast("云端配置读取失败，密码未修改"); return; }
-        let cfgText = decodeB64(j.content);
-        cfgText = cfgText.replace(/patEnc:\s*\{[^}]*\}/, "patEnc: " + JSON.stringify(enc));
-        cfgText = cfgText.replace(/adminHash:\s*"[^"]*"/, 'adminHash: "' + newHash + '"');
-        await ghApi(ghPath("assets/config.js"), "PUT", {
-          message: "update admin password", content: encodeB64(cfgText), sha: j.sha, branch: cfg.branch
-        });
-        purge();
+        const cfgPaths = Array.from(new Set(["assets/" + APP_VER + "/config.js", "assets/config.js"]));
+        let updatedAny = false;
+        for (const cp of cfgPaths) {
+          const j = await ghApi(ghPath(cp) + "?ref=" + cfg.branch, "GET", null, true);
+          if (!j) continue;
+          let cfgText = decodeB64(j.content);
+          cfgText = cfgText.replace(/patEnc:\s*\{[^}]*\}/, "patEnc: " + JSON.stringify(enc));
+          cfgText = cfgText.replace(/adminHash:\s*"[^"]*"/, 'adminHash: "' + newHash + '"');
+          await ghApi(ghPath(cp), "PUT", {
+            message: "update admin password", content: encodeB64(cfgText), sha: j.sha, branch: cfg.branch
+          });
+          updatedAny = true;
+        }
+        if (!updatedAny) { toast("云端配置读取失败，密码未修改"); return; }
+        purge(cfgPaths);
       } catch (e) {
         toast("云端同步失败：" + e.message);
         return;

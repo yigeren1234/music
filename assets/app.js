@@ -6,15 +6,16 @@
   const audio = $("#audio");
   const player = $("#player");
   // 单曲专属链接模式：
-  // ① index.html?song=曲目ID
+  // ① index.html?song=曲目ID 或 6位数字编号
   // ② 独立页地址（如 /music/126598 或 /music/126598/index.html）
   const pathMatch = location.pathname.match(/(?:^|\/)(\d{5,8})(?:\/index\.html)?\/?$/);
-  const focusId = new URLSearchParams(location.search).get("song") || (pathMatch ? pathMatch[1] : "");
+  const focusId = (new URLSearchParams(location.search).get("song") || (pathMatch ? pathMatch[1] : "")).trim();
   // 由 <编号>/index.html 生成的独立页，静态资源在上一级目录
   const relBase = window.SONG_PAGE_BASE || "";
 
   let songs = [];
   let curCat = cfg.hideCustomerFromList ? "bgm" : "customer";
+  let searchTerm = "";
   let playingId = null;
   let focusMode = false; // 单曲专属链接模式
 
@@ -42,9 +43,12 @@
   }
   const extOf = (f) => { const i = String(f).lastIndexOf("."); return i >= 0 ? String(f).slice(i) : ""; };
   const catOf = (k) => (cfg.cats.find((c) => c.key === k) || cfg.cats[0]);
-  const byId = (id) => songs.find((s) => s.id === id);
+  const byId = (id) => songs.find((s) => String(s.id) === String(id));
   // 单曲链接可能传入 内部ID 或 数字编号，两者都能找到
-  const findSong = (key) => songs.find((s) => s.id === key || s.code === key);
+  const findSong = (key) => {
+    const k = String(key);
+    return songs.find((s) => String(s.id) === k || (s.code && String(s.code) === k));
+  };
   let toastTimer = null;
   function toast(msg) {
     const old = $(".toast"); if (old) old.remove();
@@ -62,8 +66,9 @@
     lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
     customer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
     bgm: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.6a1 1 0 0 1 .76-.97l9-2.25A1 1 0 0 1 18 3.35v10.82a3 3 0 1 1-2-2.83V7.28l-7 1.75v9.47z"/></svg>',
+    bgm1: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.6a1 1 0 0 1 .76-.97l9-2.25A1 1 0 0 1 18 3.35v10.82a3 3 0 1 1-2-2.83V7.28l-7 1.75v9.47z"/></svg>',
     female: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-1 3h2v3h3v2h-3v2h-2v-2H8v-2h3v-3z"/></svg>',
-    male: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 13a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0-2a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm-1 2h2v2h2v2h-2v3h-2v-3H9v-2h2v-2z"/></svg>'
+    male: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="14" r="5"/><path d="M13.5 10.5L19 5"/><path d="M14 5h5v5"/></svg>'
   };
 
   /* ---------- 载入曲库 ---------- */
@@ -84,7 +89,7 @@
             const freshUrl =
               "https://api.github.com/repos/" + cfg.owner + "/" + cfg.repo +
               "/contents/index.json?ref=" + cfg.branch;
-            const r2 = await fetch(freshUrl, { headers: { Accept: "application/vnd.github+json" } });
+            const r2 = await fetch(freshUrl, { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
             if (r2.ok) {
               const j2 = await r2.json();
               const decoded = JSON.parse(
@@ -94,26 +99,34 @@
             }
           } catch (e2) { /* 保持原结果 */ }
         }
-        const song = byId(focusId);
+        const song = findSong(focusId);
         if (!song) {
+          $("#heroStats").textContent = "";
           grid.innerHTML =
             '<div class="loading">该音乐已下架或链接已更新<br>' +
-            (cfg.contact || "") +
-            '<br><span style="font-size:13px;opacity:.7">请向商家索取最新的音乐链接</span></div>';
+            esc(cfg.contact || "") +
+            '<br><span style="font-size:13px;opacity:.7">请向商家索取最新的音乐链接</span>' +
+            '<br><a class="btn btn-play focus-home-btn" href="index.html">返回首页</a></div>';
           return;
         }
         document.title = song.title + " · " + cfg.siteName;
+        renderStats();
+        renderGrid();
+        return;
       }
       renderStats();
-      renderGrid();
       setCat(curCat, true);
     } catch (e) {
+      $("#heroStats").textContent = "曲库加载失败";
       grid.innerHTML = '<div class="loading">音乐列表加载失败，请稍后刷新重试</div>';
     }
   }
 
   function renderStats() {
-    $("#heroStats").innerHTML = "4 个栏目 · 共 <b>" + songs.length + "</b> 首曲目 · 免注册 · 直接下载";
+    const visibleCats = cfg.cats.filter((c) => !(cfg.hideCustomerFromList && c.key === "customer"));
+    const visibleSongs = songs.filter((s) => !(cfg.hideCustomerFromList && s.cat === "customer"));
+    $("#heroStats").innerHTML =
+      visibleCats.length + " 个栏目 · 共 <b>" + visibleSongs.length + "</b> 首曲目 · 免注册 · 直接下载";
     cfg.cats.forEach((c) => {
       const n = songs.filter((s) => s.cat === c.key).length;
       const el = $("#cnt-" + c.key);
@@ -124,9 +137,19 @@
   /* ---------- 渲染列表 ---------- */
   function renderGrid() {
     const grid = $("#grid");
-    const list = focusMode
-      ? songs.filter((s) => s.id === focusId || s.code === focusId)
-      : songs.filter((s) => s.cat === curCat && !(cfg.hideCustomerFromList && s.cat === "customer"));
+    let list;
+    if (focusMode) {
+      const target = findSong(focusId);
+      list = target ? [target] : [];
+    } else {
+      const kw = searchTerm.trim().toLowerCase();
+      list = songs.filter((s) => {
+        if (s.cat !== curCat) return false;
+        if (cfg.hideCustomerFromList && s.cat === "customer") return false;
+        if (kw && !String(s.title || "").toLowerCase().includes(kw)) return false;
+        return true;
+      });
+    }
     $("#notice").hidden = true;
     let shareBar = "";
     // 单曲专属页：顶部显示标准短链（避免与跳转后的长地址混淆）
@@ -140,13 +163,16 @@
           '<button class="btn btn-accent btn-sm" id="copyShare">复制</button>' +
         "</div>";
     }
-    let cardsHtml = "";
     if (!list.length) {
-      grid.innerHTML = shareBar + '<div class="loading">本栏目暂无音乐，敬请期待</div>';
+      const emptyMsg = searchTerm.trim()
+        ? "当前栏目下没有匹配「" + esc(searchTerm.trim()) + "」的曲目"
+        : "本栏目暂无音乐，敬请期待";
+      grid.innerHTML = shareBar + '<div class="loading">' + emptyMsg + "</div>";
       return;
     }
-    cardsHtml = list.map((s) => {
-      const isPlaying = playingId === s.id;
+    const cardsHtml = list.map((s) => {
+      const isActive = playingId === s.id;
+      const isPlaying = isActive && !audio.paused;
       const icon = ICONS[s.cat] || ICONS.bgm;
       return (
         '<div class="card' + (isPlaying ? " playing" : "") + '" data-id="' + esc(s.id) + '">' +
@@ -207,6 +233,7 @@
     if (playingId === id) {
       if (audio.paused) audio.play().catch(() => toast("播放失败，请检查网络后重试"));
       else audio.pause();
+      syncPlayIcons();
       return;
     }
     playingId = id;
@@ -214,6 +241,7 @@
     audio.src = fileUrl(s.file);
     audio.play().catch(() => toast("播放失败，请检查网络后重试"));
     player.hidden = false;
+    document.body.classList.add("has-player");
     const cover = $("#pCover");
     cover.className = "p-cover " + catOf(s.cat).cls;
     cover.innerHTML = ICONS[s.cat] || ICONS.bgm;
@@ -223,19 +251,16 @@
     $("#pCur").textContent = "0:00";
     $("#pFill").style.width = "0%";
     syncPlayIcons();
-    renderGrid();
   }
 
   function syncPlayIcons() {
-    const playing = !audio.paused && playingId;
-    $("#pPlay .ic-play").hidden = playing;
-    $("#pPlay .ic-pause").hidden = !playing;
+    const playing = Boolean(!audio.paused && playingId);
+    $("#pPlay").classList.toggle("is-playing", playing);
     document.querySelectorAll("[data-play]").forEach((b) => {
       const id = b.getAttribute("data-play");
-      if (id === playingId) {
-        const btn = b.classList.contains("btn-play") ? b : b.querySelector(".cover-play");
-        if (btn) btn.innerHTML = playing ? ICONS.pause : ICONS.play;
-      }
+      const active = playing && id === playingId;
+      const btn = b.classList.contains("btn-play") ? b : b.querySelector(".cover-play");
+      if (btn) btn.innerHTML = active ? ICONS.pause : ICONS.play;
     });
     document.querySelectorAll(".card").forEach((c) =>
       c.classList.toggle("playing", playing && c.getAttribute("data-id") === playingId)
@@ -243,7 +268,7 @@
   }
 
   function step(dir) {
-    if (!playingId) return;
+    if (focusMode || !playingId) return;
     const cur = byId(playingId);
     if (!cur) return;
     const q = songs.filter((s) => s.cat === cur.cat);
@@ -255,7 +280,13 @@
 
   audio.addEventListener("play", syncPlayIcons);
   audio.addEventListener("pause", syncPlayIcons);
-  audio.addEventListener("ended", () => step(1));
+  audio.addEventListener("ended", () => {
+    if (focusMode) {
+      syncPlayIcons();
+      return;
+    }
+    step(1);
+  });
   audio.addEventListener("timeupdate", () => {
     if (!isFinite(audio.duration)) return;
     $("#pCur").textContent = fmtDur(audio.currentTime);
@@ -286,8 +317,8 @@
     audio.load();
     playingId = null;
     player.hidden = true;
+    document.body.classList.remove("has-player");
     syncPlayIcons();
-    renderGrid();
   });
   $("#pBar").addEventListener("click", (e) => {
     if (!playingId || !isFinite(audio.duration)) return;
@@ -305,18 +336,24 @@
     try {
       const res = await fetchAudio(s.file);
       if (!res.ok) throw new Error("HTTP " + res.status);
-      const total = Number(res.headers.get("Content-Length")) || 0;
-      const reader = res.body.getReader();
-      const chunks = [];
-      let got = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        got += value.length;
-        if (total) btn.textContent = "下载中 " + Math.min(99, Math.round((got / total) * 100)) + "%";
+      let blob;
+      if (!res.body) {
+        blob = await res.blob();
+      } else {
+        const total = Number(res.headers.get("Content-Length")) || 0;
+        const reader = res.body.getReader();
+        const chunks = [];
+        let got = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          got += value.length;
+          if (total) btn.textContent = "下载中 " + Math.min(99, Math.round((got / total) * 100)) + "%";
+          else btn.textContent = "下载中 " + Math.round(got / 1024) + " KB";
+        }
+        blob = new Blob(chunks, { type: res.headers.get("Content-Type") || "audio/mpeg" });
       }
-      const blob = new Blob(chunks, { type: res.headers.get("Content-Type") || "audio/mpeg" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -346,7 +383,24 @@
   if (cfg.hideCustomerFromList) {
     document
       .querySelectorAll('.tab[data-cat="customer"], .topnav a[data-cat="customer"]')
-      .forEach((el) => { el.style.display = "none"; });
+      .forEach((el) => { el.remove(); });
+  }
+
+  const searchInput = $("#searchInput");
+  const searchClear = $("#searchClear");
+  if (searchInput && searchClear) {
+    searchInput.addEventListener("input", () => {
+      searchTerm = searchInput.value;
+      searchClear.hidden = !searchTerm;
+      renderGrid();
+    });
+    searchClear.addEventListener("click", () => {
+      searchTerm = "";
+      searchInput.value = "";
+      searchClear.hidden = true;
+      searchInput.focus();
+      renderGrid();
+    });
   }
 
   $("#brandName").textContent = cfg.siteName;
