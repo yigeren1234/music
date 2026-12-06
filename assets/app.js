@@ -227,11 +227,18 @@
   }
 
   /* ---------- 播放器 ---------- */
+  function safePlay(msg) {
+    audio.play().catch((err) => {
+      if (err && err.name === "AbortError") return;
+      toast(msg || "播放失败，请检查网络后重试");
+    });
+  }
+
   function play(id) {
     const s = byId(id);
     if (!s) return;
     if (playingId === id) {
-      if (audio.paused) audio.play().catch(() => toast("播放失败，请检查网络后重试"));
+      if (audio.paused) safePlay();
       else audio.pause();
       syncPlayIcons();
       return;
@@ -239,7 +246,7 @@
     playingId = id;
     audioFallbackUsed = false;
     audio.src = fileUrl(s.file);
-    audio.play().catch(() => toast("播放失败，请检查网络后重试"));
+    safePlay();
     player.hidden = false;
     document.body.classList.add("has-player");
     const cover = $("#pCover");
@@ -295,12 +302,13 @@
   });
   let audioFallbackUsed = false; // 播放失败时自动切换备用通道（每首歌只尝试一次）
   audio.addEventListener("error", () => {
-    if (playingId && !audioFallbackUsed) {
+    if (!playingId || !audio.getAttribute("src")) return;
+    if (!audioFallbackUsed) {
       const s = byId(playingId);
       if (s) {
         audioFallbackUsed = true;
         audio.src = ghRawUrl(s.file) + "&cb=" + Date.now();
-        audio.play().catch(() => toast("播放失败，请稍后重试"));
+        safePlay("播放失败，请稍后重试");
         syncPlayIcons();
         return;
       }
